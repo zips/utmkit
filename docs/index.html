@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UTM link builder and checker | utmkit</title>
+<meta name="description" content="Build UTM campaign links one consistent way and check existing links for mistakes. Free, runs in your browser, nothing is sent anywhere.">
+<style>
+  :root { --ink: #14181f; --muted: #5d6673; --line: #d9dee5; --bg: #f6f7f9; --card: #fff; --accent: #0b6bcb; --good: #17794a; --bad: #b42318; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #e8ebf0; --muted: #9aa4b2; --line: #2c333d; --bg: #0f1216; --card: #171b21; --accent: #6cb1ff; --good: #5fd39a; --bad: #ff8a7a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 0 0 14px; }
+  p.lead { color: var(--muted); margin: 0 0 28px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 22px; margin-bottom: 20px; }
+  label { display: block; font-size: 14px; font-weight: 600; margin: 14px 0 4px; }
+  label span { font-weight: 400; color: var(--muted); }
+  input, textarea { width: 100%; padding: 10px 12px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  output { display: block; margin-top: 18px; padding: 12px; min-height: 48px; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; word-break: break-all; background: var(--bg); border: 1px dashed var(--line); border-radius: 6px; }
+  button { margin-top: 12px; padding: 9px 16px; font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 6px; cursor: pointer; }
+  @media (prefers-color-scheme: dark) { button { color: #0f1216; } }
+  ul { margin: 14px 0 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+  .good { color: var(--good); font-weight: 600; } .bad { color: var(--bad); } .note { color: var(--muted); font-size: 14px; }
+  footer { color: var(--muted); font-size: 14px; } a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>UTM link builder and checker</h1>
+  <p class="lead">Build campaign links one consistent way, and check existing links for the mistakes that split a campaign across rows in your reports. Everything runs in your browser. Nothing you type is sent anywhere.</p>
+
+  <section aria-labelledby="build-title">
+    <h2 id="build-title">Build a link</h2>
+    <label for="url">Page address</label>
+    <input id="url" type="url" placeholder="https://example.com/sale" autocomplete="off">
+    <div class="grid">
+      <div><label for="source">Source <span>where visitors come from</span></label><input id="source" placeholder="newsletter" autocomplete="off"></div>
+      <div><label for="medium">Medium <span>the kind of traffic</span></label><input id="medium" placeholder="email" autocomplete="off"></div>
+      <div><label for="campaign">Campaign <span>the campaign name</span></label><input id="campaign" placeholder="spring sale" autocomplete="off"></div>
+      <div><label for="content">Content <span>optional</span></label><input id="content" placeholder="hero button" autocomplete="off"></div>
+    </div>
+    <output id="built" aria-live="polite"></output>
+    <button id="copy" type="button">Copy link</button>
+    <p class="note" id="build-note"></p>
+  </section>
+
+  <section aria-labelledby="check-title">
+    <h2 id="check-title">Check links</h2>
+    <label for="links">Paste one or more links, or any text that contains them</label>
+    <textarea id="links" rows="5" placeholder="https://example.com/?utm_source=Newsletter&amp;utm_medium=Email&amp;utm_campain=spring"></textarea>
+    <div id="report" aria-live="polite"></div>
+  </section>
+
+  <footer>Made with <a href="https://github.com/zips/utmkit">utmkit</a>, a free command-line tool that runs the same checks on whole files and in CI.</footer>
+</main>
+<script>
+"use strict";
+// The same rules as the utmkit command-line tool (src/utmkit.py).
+const REQUIRED = ["utm_source", "utm_medium", "utm_campaign"];
+const KNOWN = [...REQUIRED, "utm_term", "utm_content", "utm_id"];
+const MEDIUMS = new Set(["email", "cpc", "ppc", "paid-social", "social", "organic", "referral", "display", "affiliate", "sms", "push", "video", "audio", "qr", "print"]);
+
+function slug(value) {
+  return value.trim().toLowerCase().replace(/[^a-z0-9.]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+function build(url, source, medium, campaign, content) {
+  const parsed = new URL(url.includes("://") ? url : "https://" + url);
+  if (!/^https?:$/.test(parsed.protocol)) throw new Error("That is not a web address.");
+  const tags = { utm_source: source, utm_medium: medium, utm_campaign: campaign, utm_content: content };
+  for (const key of [...parsed.searchParams.keys()]) if (key.toLowerCase().startsWith("utm_")) parsed.searchParams.delete(key);
+  for (const key of KNOWN) {
+    const cleaned = slug(tags[key] || "");
+    if (REQUIRED.includes(key) && !cleaned) throw new Error("Fill in the " + key.slice(4) + ".");
+    if (cleaned) parsed.searchParams.append(key, cleaned);
+  }
+  return parsed.toString();
+}
+
+function pairsOf(url) {
+  const query = (url.split("#")[0].split("?")[1] || "");
+  return query.split("&").filter(Boolean).map((part) => {
+    const [key, ...rest] = part.split("=");
+    let value = rest.join("=").replace(/\+/g, " ");
+    try { value = decodeURIComponent(value); } catch (error) { /* keep the raw text */ }
+    return [key.toLowerCase(), value];
+  }).filter(([key]) => key.startsWith("utm_"));
+}
+
+function check(url) {
+  const pairs = pairsOf(url);
+  if (!pairs.length) return ["no UTM parameters"];
+  const problems = [];
+  const seen = new Map();
+  for (const [key, value] of pairs) {
+    if (!KNOWN.includes(key)) problems.push(key + " is not a UTM parameter analytics tools read");
+    else if (seen.has(key)) problems.push(key + " appears twice ('" + seen.get(key) + "' and '" + value + "')");
+    else if (!value.trim()) problems.push(key + " is empty");
+    else if (value !== slug(value)) problems.push(key + "='" + value + "' should be '" + slug(value) + "'");
+    if (!seen.has(key)) seen.set(key, value);
+  }
+  for (const key of REQUIRED) if (!seen.has(key)) problems.push(key + " is missing");
+  const medium = slug(seen.get("utm_medium") || "");
+  if (medium && !MEDIUMS.has(medium)) problems.push("utm_medium='" + medium + "' is not a standard medium; reports will file it under Other");
+  if ((url.split("#")[1] || "").includes("utm_")) problems.push("UTM parameters are after the # and will be ignored");
+  return problems;
+}
+
+function linksIn(text) {
+  const found = text.match(/https?:\/\/[^\s"'<>)\]]+/g) || [];
+  return [...new Set(found.map((link) => link.replace(/[.,;]+$/, "")))];
+}
+
+if (typeof document !== "undefined") {
+  const $ = (id) => document.getElementById(id);
+  const renderBuild = () => {
+    const note = $("build-note");
+    note.textContent = "";
+    if (!$("url").value.trim()) { $("built").textContent = ""; return; }
+    try {
+      $("built").textContent = build($("url").value.trim(), $("source").value, $("medium").value, $("campaign").value, $("content").value);
+      const medium = slug($("medium").value);
+      if (!MEDIUMS.has(medium)) note.textContent = "“" + medium + "” is not a standard medium, so reports will file this traffic under Other.";
+    } catch (error) {
+      $("built").textContent = "";
+      note.textContent = error instanceof TypeError ? "That is not a web address." : error.message;
+    }
+  };
+  for (const id of ["url", "source", "medium", "campaign", "content"]) $(id).addEventListener("input", renderBuild);
+  $("copy").addEventListener("click", async () => {
+    const link = $("built").textContent;
+    if (!link) return;
+    try { await navigator.clipboard.writeText(link); $("copy").textContent = "Copied"; }
+    catch (error) { $("copy").textContent = "Select the link and copy it"; }
+    setTimeout(() => { $("copy").textContent = "Copy link"; }, 1600);
+  });
+  $("links").addEventListener("input", () => {
+    const report = $("report");
+    report.replaceChildren();
+    const links = linksIn($("links").value);
+    for (const link of links) {
+      const problems = check(link);
+      const title = document.createElement("p");
+      title.className = "note";
+      title.style.margin = "16px 0 0";
+      title.style.wordBreak = "break-all";
+      title.textContent = link;
+      report.append(title);
+      if (!problems.length) {
+        const ok = document.createElement("p");
+        ok.className = "good";
+        ok.style.margin = "4px 0 0";
+        ok.textContent = "Looks good.";
+        report.append(ok);
+        continue;
+      }
+      const list = document.createElement("ul");
+      list.className = "bad";
+      list.style.marginTop = "4px";
+      for (const problem of problems) { const item = document.createElement("li"); item.textContent = problem; list.append(item); }
+      report.append(list);
+    }
+    if ($("links").value.trim() && !links.length) { const none = document.createElement("p"); none.className = "note"; none.textContent = "No links found in that text."; report.append(none); }
+  });
+}
+if (typeof module !== "undefined") module.exports = { slug, build, check, linksIn };
+</script>
+</body>
+</html>
