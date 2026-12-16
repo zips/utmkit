@@ -6,6 +6,8 @@ Build, check and audit UTM campaign links so analytics stay clean.
 
 One mistyped `utm_source` splits a campaign into two rows in every report, and nobody notices until the numbers are needed. utmkit builds links one consistent way and finds the ones that are not. One Python file, no dependencies.
 
+**Try it in your browser, with nothing to install:** https://zips.github.io/utmkit/
+
 ## Install
 
 ```bash
